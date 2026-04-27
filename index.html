@@ -39,8 +39,44 @@ const PT = { EXTEND:'E', SHRINK:'S', WEAPON:'W', SCORE:'P' };
 
 const POWERUP_DURATION = 30000;
 const BULLET_INTERVAL  = 290;
-const SPEED_TICK       = 20000;
-const SPEED_INC        = 0.22;
+const SPEED_TICK       = 18000;
+const SPEED_INC        = 0.25;
+
+// ════════════════════════════════════════════
+//  排列樣式（12 種）
+// ════════════════════════════════════════════
+const PATTERN_NAMES = [
+  '滿格陣',   '棋盤格',   '菱形陣',   '空心方框',
+  'X字交叉',  '金字塔',   '倒三角',   '水平條紋',
+  '垂直條紋', '波浪陣',   '鋸齒陣',   '愛心陣',
+];
+
+const PATTERNS = [
+  // 0 滿格
+  (rows,cols)=>{ const s=new Set(); for(let r=0;r<rows;r++) for(let c=0;c<cols;c++) s.add(`${r},${c}`); return s; },
+  // 1 棋盤格
+  (rows,cols)=>{ const s=new Set(); for(let r=0;r<rows;r++) for(let c=0;c<cols;c++) if((r+c)%2===0) s.add(`${r},${c}`); return s; },
+  // 2 菱形
+  (rows,cols)=>{ const s=new Set(),cr=(rows-1)/2,cc=(cols-1)/2; for(let r=0;r<rows;r++) for(let c=0;c<cols;c++) if(Math.abs(r-cr)/Math.max(cr,1)+Math.abs(c-cc)/Math.max(cc,1)<=1.05) s.add(`${r},${c}`); return s; },
+  // 3 空心邊框
+  (rows,cols)=>{ const s=new Set(); for(let r=0;r<rows;r++) for(let c=0;c<cols;c++) if(r===0||r===rows-1||c===0||c===cols-1) s.add(`${r},${c}`); return s; },
+  // 4 X 對角線（加粗）
+  (rows,cols)=>{ const s=new Set(); for(let r=0;r<rows;r++){[-1,0,1].forEach(d=>{ const c1=Math.round(r*(cols-1)/(Math.max(rows-1,1)))+d; const c2=(cols-1)-Math.round(r*(cols-1)/(Math.max(rows-1,1)))+d; if(c1>=0&&c1<cols) s.add(`${r},${c1}`); if(c2>=0&&c2<cols) s.add(`${r},${c2}`); });} return s; },
+  // 5 金字塔（底寬）
+  (rows,cols)=>{ const s=new Set(),cc=(cols-1)/2; for(let r=0;r<rows;r++){const h=Math.round(r*cc/Math.max(rows-1,1)); for(let c=Math.round(cc)-h;c<=Math.round(cc)+h;c++) if(c>=0&&c<cols) s.add(`${r},${c}`);}  return s; },
+  // 6 倒三角（頂寬）
+  (rows,cols)=>{ const s=new Set(),cc=(cols-1)/2; for(let r=0;r<rows;r++){const h=Math.round((rows-1-r)*cc/Math.max(rows-1,1)); for(let c=Math.round(cc)-h;c<=Math.round(cc)+h;c++) if(c>=0&&c<cols) s.add(`${r},${c}`);} return s; },
+  // 7 水平條紋
+  (rows,cols)=>{ const s=new Set(); for(let r=0;r<rows;r++) if(r%2===0) for(let c=0;c<cols;c++) s.add(`${r},${c}`); return s; },
+  // 8 垂直條紋
+  (rows,cols)=>{ const s=new Set(); for(let r=0;r<rows;r++) for(let c=0;c<cols;c++) if(c%2===0) s.add(`${r},${c}`); return s; },
+  // 9 波浪
+  (rows,cols)=>{ const s=new Set(),cr=(rows-1)/2; for(let c=0;c<cols;c++){const w=Math.round(Math.sin(c/cols*Math.PI*3)*(rows/3)); for(let d=-1;d<=1;d++){const r=Math.round(cr)+w+d; if(r>=0&&r<rows) s.add(`${r},${c}`);}} return s; },
+  // 10 鋸齒
+  (rows,cols)=>{ const s=new Set(),bw=4; for(let r=0;r<rows;r++){const off=Math.round(r*(cols-bw)/Math.max(rows-1,1)); for(let c=off;c<Math.min(off+bw,cols);c++) s.add(`${r},${c}`);} return s; },
+  // 11 愛心
+  (rows,cols)=>{ const s=new Set(); for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){const x=(c-(cols-1)/2)/((cols)/2.2),y=-((r-(rows-1)*0.38)/((rows)/2)); if(Math.pow(x*x+y*y-1,3)-x*x*Math.pow(y,3)<=0.08) s.add(`${r},${c}`);} return s; },
+];
 
 // ════════════════════════════════════════════
 //  畫布
@@ -85,7 +121,7 @@ function sfx(freq, type, dur, vol, slope) {
   osc.stop(audioCtx.currentTime + dur + 0.01);
 }
 const sfxBrick   = () => sfx(320, 'square', 0.08, 0.18, 160);
-const sfxPaddle  = () => sfx(180, 'sine',   0.06, 0.12, 220);
+const sfxPaddle  = () => { sfx(260,'sine',0.12,0.32,180); sfx(130,'triangle',0.1,0.18,100); };
 const sfxLose    = () => { sfx(330, 'sawtooth', 0.4, 0.12, 100); };
 const sfxClear   = () => {
   [523,659,784,1047].forEach((f,i) =>
@@ -207,7 +243,8 @@ let lastBulletTime = 0;
 let speedAccum = 0;
 let levelClearTimer = 0;
 let respawnTimer = 0;
-let paddleBounceAnim = 0; // Q版彈跳動畫
+let paddleBounceAnim = 0;
+let levelStartTimer = 0; // 關卡開始提示
 
 function initGame() {
   score = 0; lives = 3; level = 1; combo = 0;
@@ -215,14 +252,14 @@ function initGame() {
 }
 
 function initLevel() {
-  combo = 0; speedAccum = 0; lastBulletTime = 0; paddleBounceAnim = 0;
+  combo = 0; speedAccum = 0; lastBulletTime = 0; paddleBounceAnim = 0; levelStartTimer = 2200;
   effects    = { extend:0, shrink:0, weapon:0 };
   bullets    = []; powerups = []; particles = []; floatTexts = [];
 
   paddle = { x: W/2-50, y: H-44, w:100, h:12, baseW:100 };
   paddleTargetX = paddle.x;
 
-  const spd = 4.4 + (level-1)*0.55;
+  const spd = 4.8 + (level-1)*0.72;
   ball = { x:W/2, y:paddle.y-11, vx: spd*(Math.random()<0.5?0.8:-0.8),
            vy:-spd, r:8, speed:spd, active:false };
 
@@ -230,35 +267,45 @@ function initLevel() {
 }
 
 // ════════════════════════════════════════════
-//  磚塊生成
+//  磚塊生成（依樣式）
 // ════════════════════════════════════════════
+function currentPatternIndex(lv) { return (lv-1) % PATTERNS.length; }
+
 function generateBricks(lv) {
   const rows      = Math.min(3 + Math.floor(lv*0.65), 10);
-  const strongPct = Math.min(0.05 + lv*0.04, 0.42);
-  const powerCnt  = Math.min(2 + Math.floor(lv/3), 5);
-  const gapChance = lv > 3 ? Math.min((lv-3)*0.02, 0.18) : 0;
+  const strongPct = Math.min(0.06 + lv*0.045, 0.48);
+  const patIdx    = currentPatternIndex(lv);
+  const pattern   = PATTERNS[patIdx](rows, COLS);
 
-  const powerSet = new Set();
-  while (powerSet.size < powerCnt)
-    powerSet.add(`${Math.floor(Math.random()*rows)},${Math.floor(Math.random()*COLS)}`);
+  // 樣式太少磚時補滿（保底）
+  if (pattern.size < 8) {
+    for(let r=0;r<rows;r++) for(let c=0;c<COLS;c++) pattern.add(`${r},${c}`);
+  }
+
+  // 每關至少 5 個道具磚，上限 brick數的 30%
+  const powerCnt = Math.min(
+    Math.max(5, 5 + Math.floor(lv/4)),
+    Math.floor(pattern.size * 0.3)
+  );
+
+  // 打亂後取前 powerCnt 個位置放道具磚
+  const allKeys  = [...pattern].sort(() => Math.random()-0.5);
+  const powerSet = new Set(allKeys.slice(0, powerCnt));
 
   const list = [];
-  for (let r=0; r<rows; r++) {
-    for (let c=0; c<COLS; c++) {
-      if (Math.random() < gapChance) continue;
-      const key = `${r},${c}`;
-      let type = BT.NORMAL;
-      if (powerSet.has(key))             type = BT.POWER;
-      else if (Math.random() < strongPct) type = BT.STRONG;
-      list.push({
-        x: BRICK_LEFT + c*(BW+BGAP),
-        y: BRICK_TOP  + r*(BH+BGAP),
-        w:BW, h:BH, type,
-        hp: type===BT.STRONG ? 2 : 1,
-        cracked: false,
-        flash: 0
-      });
-    }
+  for (const key of pattern) {
+    const [rs, cs] = key.split(',');
+    const r = +rs, c = +cs;
+    let type = BT.NORMAL;
+    if (powerSet.has(key))              type = BT.POWER;
+    else if (Math.random() < strongPct) type = BT.STRONG;
+    list.push({
+      x: BRICK_LEFT + c*(BW+BGAP),
+      y: BRICK_TOP  + r*(BH+BGAP),
+      w:BW, h:BH, type,
+      hp: type===BT.STRONG ? 2 : 1,
+      cracked: false, flash: 0
+    });
   }
   return list;
 }
@@ -269,6 +316,8 @@ function generateBricks(lv) {
 function update(dt) {
   // 移動雲朵
   CLOUDS.forEach(c => { c.x += c.spd; if (c.x > W+80) c.x = -80; });
+  // 關卡開始提示倒數
+  if (levelStartTimer > 0) levelStartTimer -= dt;
 
   if (state === STATE.LEVEL_CLEAR) {
     levelClearTimer -= dt;
@@ -608,6 +657,34 @@ function draw(ts) {
 
   if (state===STATE.LEVEL_CLEAR) drawLevelClear(ts);
   if (state===STATE.PAUSED)      drawPaused();
+
+  // 關卡開始樣式提示
+  if (levelStartTimer > 0 && (state===STATE.PLAYING||state===STATE.RESPAWN)) {
+    const alpha = Math.min(1, levelStartTimer/400) * Math.min(1, (levelStartTimer)/400);
+    ctx.globalAlpha = Math.min(alpha, 0.92);
+    const patName = PATTERN_NAMES[currentPatternIndex(level)];
+    const spd = (4.8+(level-1)*0.72).toFixed(1);
+    // 背景膠囊
+    ctx.fillStyle='rgba(20,16,60,0.88)';
+    roundRect(W/2-160, H/2-38, 320, 72, 14); ctx.fill();
+    ctx.strokeStyle='rgba(108,99,255,0.7)'; ctx.lineWidth=1.5;
+    roundRect(W/2-160, H/2-38, 320, 72, 14); ctx.stroke();
+    // 文字
+    ctx.textAlign='center';
+    ctx.font='bold 14px Microsoft JhengHei';
+    ctx.fillStyle='rgba(200,200,255,0.7)';
+    ctx.fillText(`第  ${level}  關`, W/2, H/2-15);
+    ctx.font='bold 22px Microsoft JhengHei';
+    ctx.fillStyle='#FFD700';
+    ctx.shadowColor='#FFD700'; ctx.shadowBlur=10;
+    ctx.fillText(`${patName}`, W/2, H/2+13);
+    ctx.shadowBlur=0;
+    ctx.font='12px Microsoft JhengHei';
+    ctx.fillStyle='rgba(160,220,255,0.75)';
+    ctx.fillText(`球速 ${spd}`, W/2, H/2+30);
+    ctx.globalAlpha=1;
+  }
+
   if (state===STATE.RESPAWN) {
     ctx.fillStyle='rgba(0,0,0,0.35)'; ctx.fillRect(0,0,W,H);
     ctx.font='bold 18px Microsoft JhengHei';
@@ -968,7 +1045,7 @@ function drawLevelClear(ts) {
   ctx.textAlign='center';
 
   const scale = 1+Math.sin(ts/200)*0.04;
-  ctx.save(); ctx.translate(W/2,H/2-25); ctx.scale(scale,scale);
+  ctx.save(); ctx.translate(W/2,H/2-30); ctx.scale(scale,scale);
   ctx.shadowColor='#52D987'; ctx.shadowBlur=35;
   ctx.font='bold 48px Microsoft JhengHei';
   ctx.fillStyle='#52D987';
@@ -977,10 +1054,20 @@ function drawLevelClear(ts) {
 
   ctx.font='20px Microsoft JhengHei';
   ctx.fillStyle='#fff';
-  ctx.fillText(`目前分數：${score}`, W/2, H/2+35);
-  ctx.font='14px Microsoft JhengHei';
-  ctx.fillStyle='rgba(200,200,255,0.6)';
-  ctx.fillText(`第 ${level+1} 關即將開始……`, W/2, H/2+62);
+  ctx.fillText(`目前分數：${score}`, W/2, H/2+18);
+
+  // 下一關預告
+  const nextLv   = level + 1;
+  const nextPat  = PATTERN_NAMES[(nextLv-1) % PATTERNS.length];
+  const nextSpd  = (4.8 + (nextLv-1)*0.72).toFixed(1);
+  ctx.font='bold 15px Microsoft JhengHei';
+  ctx.fillStyle='#FFD700';
+  ctx.shadowColor='#FFD700'; ctx.shadowBlur=8;
+  ctx.fillText(`第 ${nextLv} 關  ·  ${nextPat}  ·  球速 ${nextSpd}`, W/2, H/2+52);
+  ctx.shadowBlur=0;
+  ctx.font='13px Microsoft JhengHei';
+  ctx.fillStyle='rgba(200,200,255,0.5)';
+  ctx.fillText('即將開始……', W/2, H/2+76);
 }
 
 // ── 遊戲結束 ──
